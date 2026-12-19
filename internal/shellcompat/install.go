@@ -1,0 +1,138 @@
+// Package shellcompat installs the embedded hermes-tmux zsh plugin, user-scoped, the same way hemux v0.1.0's install.sh did.
+package shellcompat
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/Lance-N3rdlov3/hemux-app/legacy"
+)
+
+const (
+	LoaderBegin = "# >>> hermes-tmux loader >>>"
+	LoaderEnd   = "# <<< hermes-tmux loader <<<"
+)
+
+// loaderBlock is the plugin README's "Method 4" block, verbatim.
+const loaderBlock = LoaderBegin + `
+_hermes_plugin="${ZSH_CUSTOM:-${ZDOTDIR:-${XDG_CONFIG_HOME:-$HOME/.config}/zsh}}/plugins/hermes-tmux/hermes-tmux.plugin.zsh"
+[[ -f "$_hermes_plugin" ]] && source "$_hermes_plugin"
+unset _hermes_plugin
+` + LoaderEnd + "\n"
+
+type Paths struct{ ZshBase, PluginFile, ManFile, RCFile string }
+
+func or(v, def string) string {
+	if v != "" {
+		return v
+	}
+	return def
+}
+
+// Resolve follows the plugin's precedence: $ZSH_CUSTOM, $ZDOTDIR, ${XDG_CONFIG_HOME:-~/.config}/zsh.
+func Resolve(env func(string) string, home string) Paths {
+	base := or(env("ZSH_CUSTOM"), or(env("ZDOTDIR"), filepath.Join(or(env("XDG_CONFIG_HOME"), filepath.Join(home, ".config")), "zsh")))
+	return Paths{
+		ZshBase:    base,
+		PluginFile: filepath.Join(base, "plugins", "hermes-tmux", "hermes-tmux.plugin.zsh"),
+		ManFile:    filepath.Join(or(env("XDG_DATA_HOME"), filepath.Join(home, ".local", "share")), "man", "man1", "hermes-tmux.1"),
+		RCFile:     filepath.Join(or(env("ZDOTDIR"), home), ".zshrc"),
+	}
+}
+
+// Default resolves Paths from the real environment.
+func Default() (Paths, error) {
+	home, err := os.UserHomeDir()
+	return Resolve(os.Getenv, home), err
+}
+
+func pluginDirIsSymlink(p Paths) bool {
+	fi, err := os.Lstat(filepath.Dir(p.PluginFile))
+	return err == nil && fi.Mode()&os.ModeSymlink != 0
+}
+
+func write(path string, b []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, b, 0o644)
+}
+
+// Install writes the plugin, its manpage and the ~/.zshrc loader block. Idempotent.
+// A plugin dir that is a symlink (the README's live-dev install) is left untouched.
+func Install(p Paths) error {
+	if !pluginDirIsSymlink(p) {
+		dir := filepath.Dir(p.PluginFile)
+		if err := write(p.PluginFile, legacy.Plugin()); err != nil {
+			return err
+		}
+		// hsync ships this copy to remote hosts.
+		if err := write(filepath.Join(dir, "man", "man1", "hermes-tmux.1"), legacy.Manpage()); err != nil {
+			return err
+		}
+	}
+	if err := write(p.ManFile, legacy.Manpage()); err != nil {
+		return err
+	}
+	rc, err := os.ReadFile(p.RCFile)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	// Same check as v0.1.0: any existing loader (ours, oh-my-zsh, zinit...) counts.
+	if bytes.Contains(rc, []byte("hermes-tmux.plugin.zsh")) {
+		return nil
+	}
+	f, err := os.OpenFile(p.RCFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = f.WriteString("\n" + loaderBlock)
+	return err
+}
+
+// Status reports whether the plugin is installed and identical to the embedded copy.
+func Status(p Paths) (installed, upToDate bool) {
+	b, err := os.ReadFile(p.PluginFile)
+	return err == nil, err == nil && bytes.Equal(b, legacy.Plugin())
+}
+
+// Uninstall removes the plugin (only the link, if the dir is a symlink), the manpage and hemux's rc blocks.
+func Uninstall(p Paths) error {
+	if err := os.RemoveAll(filepath.Dir(p.PluginFile)); err != nil {
+		return err
+	}
+	if err := os.Remove(p.ManFile); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	rc, err := os.ReadFile(p.RCFile)
+	if os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return os.WriteFile(p.RCFile, []byte(dropBlocks(string(rc), "loader", "aliases", "remote helpers")), 0o644)
+}
+
+func dropBlocks(s string, names ...string) string {
+	var out []string
+	skip := ""
+	for _, line := range strings.SplitAfter(s, "\n") {
+		t := strings.TrimSpace(line)
+		if skip == "" {
+			for _, n := range names {
+				if t == "# >>> hermes-tmux "+n+" >>>" {
+					skip = "# <<< hermes-tmux " + n + " <<<"
+				}
+			}
+			if skip == "" {
+				out = append(out, line)
+			}
+		} else if t == skip {
+			skip = ""
+		}
+	}
+	return strings.Join(out, "")
+}
