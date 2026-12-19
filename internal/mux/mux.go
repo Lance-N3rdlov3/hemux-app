@@ -6,6 +6,7 @@ type Multiplexer interface {
 	NewSession(name, dir, cmd string) (paneID string, err error)
 	NewWindow(session, name, dir, cmd string) (paneID string, err error)
 	Split(target string, horizontal bool, percent int, dir, cmd string) (paneID string, err error)
+	RenameWindow(target, name string) error
 	SelectLayout(target, layout string) error
 	SetOption(target, key, value string) error
 	SelectPane(paneID string) error

@@ -68,6 +68,11 @@ func (t *Tmux) Split(paneID string, horizontal bool, percent int, dir, cmd strin
 	return t.create(args, dir, cmd)
 }
 
+func (t *Tmux) RenameWindow(target, name string) error {
+	_, err := t.Run("rename-window", "-t", target, name)
+	return err
+}
+
 func (t *Tmux) SelectLayout(target, layout string) error {
 	_, err := t.Run("select-layout", "-t", target, layout)
 	return err
