@@ -1,0 +1,104 @@
+.TH HERMES-TMUX 1 "December 2026" "Hemux 0.1.0" "User Commands"
+.SH NAME
+hermes-tmux \- real-time three-pane tmux cockpit and SSH/Tailscale bootstrapper for Hermes Agent
+.SH SYNOPSIS
+.B hermes-watch
+[\fB\-h\fR|\fB\-\-help\fR] [\fItarget_dir_or_file\fR] [\fIsession_name\fR]
+.br
+.B hermes-ssh
+[\fB\-h\fR|\fB\-\-help\fR] \fIhost\fR [\fIremote_dir\fR] [\fIsession_name\fR]
+.br
+.B hermes-detach
+[\fB\-h\fR|\fB\-\-help\fR] [\fIsession_name\fR]
+.br
+.B hermes-kill
+[\fB\-h\fR|\fB\-\-help\fR] [\fIsession_name\fR]
+.br
+.B hermes-sync
+[\fB\-h\fR|\fB\-\-help\fR] \fIhost\fR
+.SH DESCRIPTION
+.B Hemux
+(\fBhermes-tmux\fR) is a user-scoped Zsh plugin and command suite that surrounds
+.B Hermes Agent
+with a live three-pane
+.BR tmux (1)
+observatory\(emlocally or over SSH and Tailscale\(emwithout requiring root privileges or overwriting your existing Neovim configuration.
+.PP
+When a session starts, Hemux inspects your active \fBtmux.conf\fR (adapting automatically to \fBbase-index 1\fR, \fBpane-base-index 1\fR, custom prefixes, mouse settings, and installed TPM plugins) and arranges a \fBmain-vertical\fR workspace:
+.IP "\(bu" 3
+.B Left Pane (Control):
+Runs \fBhermes \-\-tui\fR (falling back to \fBhermes chat\fR or \fB$HERMES_CMD\fR).
+.IP "\(bu" 3
+.B Top-Right Pane (Live Buffer):
+Runs
+.BR nvim (1)
+with inline \fB\-\-cmd\fR / \fB\-c\fR flags enabling \fBautoread\fR, \fBupdatetime=300\fR, \fBchecktime\fR autocommands (\fBFocusGained\fR, \fBBufEnter\fR, \fBCursorHold\fR, \fBCursorHoldI\fR), and a lightweight 350ms \fBvim.uv\fR background poll so disk edits made by Hermes reload live\(emeven while your cursor stays focused in the Hermes prompt pane\(emwithout swap prompts or changes to \fBinit.lua\fR.
+.IP "\(bu" 3
+.B Bottom-Right Pane (Action & Diff Stream):
+Tails \fB$HERMES_LOG_FILE\fR when configured and present, or runs an interactive diff watcher using \fBhunk\fR (preferred) or \fBdelta\fR, falling back to colored \fBgit-diff\fR. In a directory or repository, the watcher automatically monitors file creations and modifications, displaying their unified diffs live without verbose directory listings on startup.
+.SH COMMANDS
+.TP
+.B hermes-watch\fR [\fItarget_dir_or_file\fR] [\fIsession_name\fR]  (alias: \fBhw\fR)
+Creates a new three-pane \fBtmux\fR session (or attaches if outside \fBtmux\fR / switches client if already inside \fBtmux\fR). If a file path is passed, the workspace roots in its parent directory and opens that file directly in Neovim. Session names default to \fBhermes-\fI<sanitized-dirname>\fR.
+.TP
+.B hermes-ssh\fR \fIhost\fR [\fIremote_dir\fR] [\fIsession_name\fR]  (alias: \fBhssh\fR)
+Runs \fBhermes-sync\fR against \fIhost\fR to guarantee zero-config availability, then connects via \fBssh \-t\fR and launches \fBhermes-watch\fR in \fIremote_dir\fR (default: \fB~\fR).
+.TP
+.B hermes-detach\fR [\fIsession_name\fR]  (alias: \fBhd\fR)
+Detaches cleanly from the active or named \fBtmux\fR session while leaving remote/background agent panes running. Terminates orphaned local SSH port-forwarding processes (\fB\-L\fR, \fB\-R\fR, \fB\-D\fR, \fB\-fN\fR, \fB\-N\fR) and tracked local background watchers matching \fIsession_name\fR.
+.TP
+.B hermes-kill\fR [\fIsession_name\fR]  (alias: \fBhk\fR)
+Kills the specified \fBtmux\fR session (or the active session when run inside \fBtmux\fR) and cleans up associated local port forwards and helper processes.
+.TP
+.B hermes-sync\fR \fIhost\fR  (alias: \fBhsync\fR)
+Idempotently deploys \fBhermes-tmux.plugin.zsh\fR, shell aliases, your local \fBtmux.conf\fR, and this user-scoped manual page to \fIhost\fR over SSH without requiring \fBsudo\fR.
+.SH ENVIRONMENT
+.TP
+.B HERMES_TMUX_MAIN_WIDTH
+Width of the left Hermes control pane in \fBmain-vertical\fR layout (default: \fB55%\fR).
+.TP
+.B HERMES_CMD
+Custom command executed in the left control pane instead of auto-detecting \fBhermes \-\-tui\fR / \fBhermes chat\fR.
+.TP
+.B HERMES_LOG_FILE
+Path to a tool or command log file. When set and present on disk, the bottom-right pane runs \fBtail \-F\fR on this file instead of the diff watcher.
+.TP
+.B HERMES_DIFF_TOOL
+Override the diff viewer used in the bottom-right pane. Allowed values: \fBhunk\fR, \fBdelta\fR, or \fBgit-diff\fR (default: auto-detected in that order).
+.TP
+.B HERMES_TMUX_NO_ATTACH
+When set to \fB1\fR, \fBhermes-watch\fR creates/verifies the 3-pane session in detached mode, prints the session name, and exits without attaching (useful for scripting, pre-warming workspaces, or CI tests).
+.TP
+.B ZSH_CUSTOM\fR, \fBZDOTDIR\fR, \fBXDG_CONFIG_HOME\fR, \fBXDG_DATA_HOME
+Standard user directory variables resolved in order for plugin placement (\fBplugins/hermes-tmux\fR) and rootless manual page installation (\fB~/.local/share/man/man1\fR).
+.SH EXAMPLES
+.TP
+Launch a 3-pane workspace in the current repository:
+.B hw
+.TP
+Watch a specific project and open a target file directly in the live Neovim pane:
+.B hw ~/Projects/api/src/server.ts api-watch
+.TP
+Stream a dedicated agent log in Pane 2 with a wider 60% prompt pane:
+.B HERMES_TMUX_MAIN_WIDTH=60% HERMES_LOG_FILE=/tmp/hermes.log hw
+.TP
+Bootstrap a Tailscale or VPS machine and jump straight into a remote 3-pane session:
+.B hssh devbox ~/repos/service
+.TP
+Detach from the session and sweep any stale local SSH port forwards:
+.B hd
+.SH FILES
+.TP
+.I ${ZSH_CUSTOM:-${ZDOTDIR:-~/.config/zsh}}/plugins/hermes-tmux/hermes-tmux.plugin.zsh
+Main Zsh plugin entry point.
+.TP
+.I ${XDG_DATA_HOME:-~/.local/share}/man/man1/hermes-tmux.1
+User-scoped manual page installed automatically on plugin load.
+.TP
+.I ${XDG_CONFIG_HOME:-~/.config}/tmux/tmux.conf\fR, \fI~/.tmux.conf
+Inspected on startup for \fBbase-index\fR, \fBpane-base-index\fR, \fBmouse\fR, \fBprefix\fR, and installed plugins.
+.SH SEE ALSO
+.BR tmux (1),
+.BR nvim (1),
+.BR ssh (1),
+.BR zsh (1)
