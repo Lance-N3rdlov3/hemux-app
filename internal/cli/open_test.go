@@ -55,10 +55,10 @@ func TestOpenNoAttachPrintsSession(t *testing.T) {
 	}
 }
 
-func TestOpenGitRepoUsesAgentBranch(t *testing.T) {
-	home := isolate(t)
-	dir := filepath.Join(home, "repo")
-	os.Mkdir(dir, 0o755)
+// newRepo makes a repo with one commit and returns a git runner for it.
+func newRepo(t *testing.T, dir string) func(...string) string {
+	t.Helper()
+	os.MkdirAll(dir, 0o755)
 	g := func(args ...string) string {
 		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@t", "-c", "user.name=t"}, args...)...).CombinedOutput()
 		if err != nil {
@@ -70,6 +70,42 @@ func TestOpenGitRepoUsesAgentBranch(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "f"), []byte("x"), 0o644)
 	g("add", ".")
 	g("commit", "-qm", "i")
+	return g
+}
+
+func panePaths(t *testing.T, target string) []string {
+	t.Helper()
+	out, err := exec.Command("tmux", "-L", os.Getenv("HEMUX_TMUX_SOCKET"), "list-panes", "-t", target, "-F", "#{pane_current_path}").Output()
+	if err != nil {
+		t.Fatalf("list-panes %s: %v", target, err)
+	}
+	return strings.Fields(strings.TrimSpace(string(out)))
+}
+
+// Opening via a symlinked path, from an untracked subdir, must still put every agent pane in its worktree.
+func TestOpenAgentStaysInWorktree(t *testing.T) {
+	home := isolate(t)
+	real := filepath.Join(home, "disk", "repo")
+	newRepo(t, real)
+	os.MkdirAll(filepath.Join(real, "newdir"), 0o755) // untracked: absent from a fresh worktree
+	link := filepath.Join(home, "proj")
+	os.Symlink(real, link)
+	name := run(t, "open", filepath.Join(link, "newdir"))
+	paths := panePaths(t, "="+name+":agent")
+	if len(paths) != 3 {
+		t.Fatalf("agent window has %d panes: %v", len(paths), paths)
+	}
+	for _, p := range paths {
+		if !strings.Contains(p, "/hemux/worktrees/") || !strings.HasSuffix(p, "/newdir") {
+			t.Errorf("agent pane in %q, want <worktree>/newdir", p)
+		}
+	}
+}
+
+func TestOpenGitRepoUsesAgentBranch(t *testing.T) {
+	home := isolate(t)
+	dir := filepath.Join(home, "repo")
+	g := newRepo(t, dir)
 	run(t, "open", dir)
 	if g("branch", "--list", "hemux/hemux-repo/agent") == "" {
 		t.Fatal("no agent branch")

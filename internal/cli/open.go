@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/Lance-N3rdlov3/hemux-app/internal/detect"
 	"github.com/Lance-N3rdlov3/hemux-app/internal/gitws"
@@ -47,6 +48,10 @@ func runOpen(c Context) int {
 		return 2
 	}
 	target, err := filepath.Abs(firstNonEmpty(fs.Arg(0), "."))
+	if err == nil {
+		// git reports symlink-free paths; resolve ours too so paths relative to the repo root are right.
+		target, err = filepath.EvalSymlinks(target)
+	}
 	if err != nil {
 		return fail(c, "open", err)
 	}
@@ -83,10 +88,19 @@ func runOpen(c Context) int {
 				return fail(c, "open", fmt.Errorf("could not give the agent its own branch: %w", err))
 			}
 			repo = root
-			rel, _ := filepath.Rel(root, target)
-			o.Target = filepath.Join(worktree, rel)
-			rel, _ = filepath.Rel(root, dir)
+			rel, err := filepath.Rel(root, dir)
+			if err != nil || strings.HasPrefix(rel, "..") {
+				return fail(c, "open", fmt.Errorf("%s is not inside repo %s", dir, root))
+			}
 			o.AgentDir = filepath.Join(worktree, rel)
+			// An untracked or empty dir isn't in a fresh worktree; tmux would silently start the agent in $HOME.
+			if err := os.MkdirAll(o.AgentDir, 0o755); err != nil {
+				return fail(c, "open", err)
+			}
+			o.Target = filepath.Join(o.AgentDir, filepath.Base(target))
+			if target == dir {
+				o.Target = o.AgentDir
+			}
 		}
 		run := firstNonEmpty(os.Getenv("XDG_RUNTIME_DIR"), os.TempDir())
 		sockDir := filepath.Join(run, "hemux")
