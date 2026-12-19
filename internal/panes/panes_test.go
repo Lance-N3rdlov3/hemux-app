@@ -4,8 +4,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestQuote(t *testing.T) {
@@ -92,5 +95,38 @@ func TestAgentCmdDoesNotProbeHermes(t *testing.T) {
 	out, err := exec.Command("sh", "-c", cmd).Output()
 	if err != nil || strings.TrimSpace(string(out)) != "ran --tui" {
 		t.Fatalf("pane command %q gave %q (%v)", cmd, out, err)
+	}
+}
+
+// The watcher redraws only when the diff changes (no flicker), and notices a change within ~0.5s.
+func TestDiffRepaintsOnlyOnChange(t *testing.T) {
+	dir := t.TempDir()
+	g := func(args ...string) {
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@t", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+	}
+	g("init", "-q")
+	os.WriteFile(filepath.Join(dir, "a"), []byte("1\n"), 0o644)
+	g("add", ".")
+	g("commit", "-qm", "i")
+	os.WriteFile(filepath.Join(dir, "a"), []byte("2\n"), 0o644)
+	cmd := exec.Command("sh", "-c", Diff("git", dir, ""))
+	cmd.Env = append(os.Environ(), "TERM=dumb")
+	var out strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &out
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // so Kill reaches the watcher's sleep too
+	cmd.Start()
+	time.Sleep(1600 * time.Millisecond)
+	os.WriteFile(filepath.Join(dir, "a"), []byte("3\n"), 0o644)
+	time.Sleep(800 * time.Millisecond)
+	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	cmd.Wait()
+	s := regexp.MustCompile("\x1b\\[[0-9;]*[A-Za-z]").ReplaceAllString(out.String(), "")
+	if n := strings.Count(s, "+2"); n != 1 {
+		t.Errorf("unchanged diff printed %d times, want 1", n)
+	}
+	if !strings.Contains(s, "+3") {
+		t.Errorf("change not shown within 0.8s:\n%s", s)
 	}
 }

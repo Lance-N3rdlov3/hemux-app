@@ -38,24 +38,26 @@ func FollowNvim(target, socket string) string { return nvim("--listen "+Quote(so
 // UserNvim is the user's own editor. Same live reload; nvim itself warns (W12) if a modified buffer changed on disk.
 func UserNvim(dir string) string { return nvim("", dir) }
 
-// watchScript shows working-tree changes every second; outside a git repo it lists files changed since start.
-// It never runs git init.
+// watchScript shows working-tree changes, redrawing only when they change (no flicker, little CPU).
+// Outside a git repo it lists files changed since start. It never runs git init.
 const watchScript = `cd "$1" || exit 1
-stamp=$(mktemp)
+stamp=$(mktemp); trap 'rm -f "$stamp"' EXIT; trap 'exit 0' INT TERM HUP
+last=
 while :; do
   if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    VIEW
+    LIVE
+    out=$(VIEW)
   else
-    clear
-    echo "[hemux] not a git repo; showing tail of new files"
-    find . -type f -newer "$stamp" ! -path './.git/*' 2>/dev/null | head -n 20 | while IFS= read -r f; do echo "== $f"; tail -n 5 "$f"; done
+    # shortcut: depth-limited so a huge non-git dir like $HOME stays cheap; fsnotify replaces this in Phase 5.
+    out=$(echo "[hemux] not a git repo; showing tail of new files"
+      find . -maxdepth 4 -type f -newer "$stamp" ! -path './.git/*' 2>/dev/null | head -n 20 | while IFS= read -r f; do echo "== $f"; tail -n 5 "$f"; done)
   fi
+  if [ "$out" != "$last" ]; then clear; printf '%s\n' "$out"; last=$out; fi
   [ -n "${HEMUX_WATCH_ONCE:-}" ] && break
-  sleep 1
+  sleep 0.5
 done`
 
-const gitView = `clear
-    if [ -n "$(git status --porcelain)" ]; then
+const gitView = `if [ -n "$(git status --porcelain)" ]; then
       git status -s; echo ---
       { git -c color.ui=always diff HEAD 2>/dev/null || git -c color.ui=always diff
         git ls-files --others --exclude-standard | while IFS= read -r u; do git -c color.ui=always diff --no-index /dev/null "$u"; done; } PAGER
@@ -70,14 +72,15 @@ func Diff(tool, dir, logFile string) string {
 			return "tail -F " + Quote(logFile)
 		}
 	}
-	view := strings.Replace(gitView, "PAGER", "", 1)
+	live, view := "", strings.Replace(gitView, "PAGER", "", 1)
 	switch tool {
-	case "hunk":
-		view = "hunk diff --watch || sleep 1"
+	case "hunk": // hunk is its own live TUI; when it exits, fall back to redrawing
+		live = "hunk diff --watch || sleep 1; last=; continue"
 	case "delta":
-		view = strings.Replace(gitView, "PAGER", "| delta", 1)
+		view = strings.Replace(gitView, "PAGER", "| delta --paging=never", 1)
 	}
-	return "sh -c " + Quote(strings.Replace(watchScript, "VIEW", view, 1)) + " hemux-diff " + Quote(dir)
+	script := strings.NewReplacer("LIVE", live, "VIEW", view).Replace(watchScript)
+	return "sh -c " + Quote(script) + " hemux-diff " + Quote(dir)
 }
 
 // Placeholder stands in for a missing optional tool, then leaves a shell in the pane.
