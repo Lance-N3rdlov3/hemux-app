@@ -3,6 +3,7 @@ package shellcompat
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,7 +56,11 @@ func pluginDirIsSymlink(p Paths) bool {
 	return err == nil && fi.Mode()&os.ModeSymlink != 0
 }
 
+// write never follows a symlink: a linked file belongs to the user's checkout.
 func write(path string, b []byte) error {
+	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return nil
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -123,10 +128,41 @@ func Uninstall(p Paths) error {
 	} else if err != nil {
 		return err
 	}
-	return os.WriteFile(p.RCFile, []byte(dropBlocks(string(rc), "loader", "aliases", "remote helpers")), 0o644)
+	kept, err := dropBlocks(string(rc), "loader", "aliases", "remote helpers")
+	if err != nil {
+		return fmt.Errorf("%s left unchanged: %w", p.RCFile, err)
+	}
+	return replaceFile(p.RCFile, []byte(kept))
 }
 
-func dropBlocks(s string, names ...string) string {
+// replaceFile swaps in new content atomically, writing to the link target if path is a symlink (e.g. stow).
+func replaceFile(path string, b []byte) error {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".zshrc.hemux-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), fi.Mode().Perm()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+func dropBlocks(s string, names ...string) (string, error) {
 	var out []string
 	skip := ""
 	for _, line := range strings.SplitAfter(s, "\n") {
@@ -144,5 +180,8 @@ func dropBlocks(s string, names ...string) string {
 			skip = ""
 		}
 	}
-	return strings.Join(out, "")
+	if skip != "" {
+		return "", fmt.Errorf("no %q line closes its block", skip)
+	}
+	return strings.Join(out, ""), nil
 }

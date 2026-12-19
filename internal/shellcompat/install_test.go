@@ -146,3 +146,29 @@ func TestPresentDetectsOtherInstalls(t *testing.T) {
 		t.Fatal("oh-my-zsh custom plugin dir not detected")
 	}
 }
+
+func TestUninstallKeepsRCWithUnclosedBlock(t *testing.T) {
+	p := tempPaths(t)
+	orig := "export A=1\n" + LoaderBegin + "\nsource x\nexport B=2\n"
+	os.WriteFile(p.RCFile, []byte(orig), 0o644)
+	if err := Uninstall(p); err == nil {
+		t.Fatal("expected an error for a block with no end marker")
+	}
+	if b, _ := os.ReadFile(p.RCFile); string(b) != orig {
+		t.Fatalf("rc changed:\n%s", b)
+	}
+}
+
+func TestInstallSkipsSymlinkedPluginFile(t *testing.T) {
+	p := tempPaths(t)
+	dev := filepath.Join(t.TempDir(), "checkout.zsh")
+	os.WriteFile(dev, []byte("# dev\n"), 0o644)
+	os.MkdirAll(filepath.Dir(p.PluginFile), 0o755)
+	os.Symlink(dev, p.PluginFile)
+	if err := Install(p); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(dev); string(b) != "# dev\n" {
+		t.Fatal("install wrote through a symlinked plugin file")
+	}
+}
