@@ -3,11 +3,13 @@ package cli
 import (
 	"bytes"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // isolate points everything open touches (tmux server, rc files, data dirs) at temp locations.
@@ -144,5 +146,42 @@ func TestKillRejectsFlagsAfterName(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := Execute([]string{"kill", "some-session", "--prune"}, &out, &errb); code != 2 {
 		t.Fatalf("exit %d, want 2 (usage error), stderr %q", code, errb.String())
+	}
+}
+
+// tmux kill-server leaves follow-nvim's --embed server alive on its socket; the next open must reclaim it.
+func TestOpenClearsStaleFollowSocket(t *testing.T) {
+	home := isolate(t)
+	dir := filepath.Join(home, "proj")
+	os.Mkdir(dir, 0o755)
+	sock := filepath.Join(home, "run", "hemux", "hemux-proj.nvim.sock")
+	os.MkdirAll(filepath.Dir(sock), 0o700)
+	if _, err := exec.LookPath("nvim"); err != nil {
+		t.Skip("nvim not installed")
+	}
+	orphan := exec.Command("nvim", "--headless", "--clean", "--listen", sock)
+	if err := orphan.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { orphan.Process.Kill(); orphan.Wait() })
+	for i := 0; i < 50; i++ { // wait until the orphan is listening
+		if c, err := net.Dial("unix", sock); err == nil {
+			c.Close()
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	name := run(t, "open", dir)
+	time.Sleep(1500 * time.Millisecond)
+	tm := func(args ...string) string {
+		out, _ := exec.Command("tmux", append([]string{"-L", os.Getenv("HEMUX_TMUX_SOCKET")}, args...)...).Output()
+		return string(out)
+	}
+	var screens string
+	for _, id := range strings.Fields(tm("list-panes", "-t", "="+name+":agent", "-F", "#{pane_id}")) {
+		screens += tm("capture-pane", "-p", "-t", id)
+	}
+	if strings.Contains(screens, "Failed to --listen") || !strings.Contains(screens, "Netrw") {
+		t.Fatalf("follow nvim did not start:\n%s", screens)
 	}
 }

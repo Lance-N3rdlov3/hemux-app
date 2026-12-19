@@ -5,9 +5,12 @@ import (
 	"encoding/hex"
 	"flag"
 	"fmt"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Lance-N3rdlov3/hemux-app/internal/detect"
 	"github.com/Lance-N3rdlov3/hemux-app/internal/gitws"
@@ -119,6 +122,7 @@ func runOpen(c Context) int {
 			return fail(c, "open", err)
 		}
 		o.Socket = filepath.Join(sockDir, name+".nvim.sock")
+		reclaimSocket(o.Socket)
 
 		l := workspace.Plan(dir, detect.FromEnv(), o)
 		l.Session = name
@@ -194,4 +198,22 @@ func runKill(c Context) int {
 		}
 	}
 	return 0
+}
+
+// reclaimSocket frees a follow-nvim socket when its session is gone. `tmux kill-server` (or a crash) leaves
+// nvim's --embed server running on it, and the new follow-nvim would fail with "address already in use".
+func reclaimSocket(sock string) {
+	if c, err := net.Dial("unix", sock); err == nil {
+		c.Close()
+		_ = exec.Command("nvim", "--server", sock, "--remote-send", `<C-\><C-N>:qa!<CR>`).Run()
+		for i := 0; i < 50; i++ { // up to 1s for it to exit
+			if c, err := net.Dial("unix", sock); err != nil {
+				break
+			} else {
+				c.Close()
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	_ = os.Remove(sock) // a dead socket file is harmless to nvim, but don't leave litter
 }
