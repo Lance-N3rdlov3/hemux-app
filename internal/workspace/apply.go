@@ -11,6 +11,10 @@ func Apply(m mux.Multiplexer, l Layout) error {
 	for i, w := range l.Windows {
 		var ids []string
 		for j, p := range w.Panes {
+			if p.Cmd != "" {
+				// When a tool quits (or fails to start) the pane drops to a shell instead of vanishing.
+				p.Cmd += `; exec "${SHELL:-sh}"`
+			}
 			var id string
 			var err error
 			switch {

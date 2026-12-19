@@ -178,6 +178,10 @@ func runKill(c Context) int {
 	if fs.Parse(c.Args) != nil {
 		return 2
 	}
+	if fs.NArg() > 1 { // flags after the name would be silently ignored
+		fmt.Fprintln(c.Stderr, "usage: hemux kill [--prune] [session]")
+		return 2
+	}
 	m, name := tmux(), sessionArg(fs.Args())
 	repo, _ := m.Run("show-options", "-v", "-t", "="+name+":", "@hemux_repo")
 	worktree, _ := m.Run("show-options", "-v", "-t", "="+name+":", "@hemux_worktree")

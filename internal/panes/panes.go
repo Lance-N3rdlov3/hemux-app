@@ -22,7 +22,7 @@ func AgentCmd(getenv func(string) string) string {
 		return ""
 	}
 	// The --tui check runs in the pane: `hermes --help` takes ~1s and would stall open.
-	return `if hermes --help 2>&1 | grep -q -- --tui; then exec hermes --tui; else exec hermes chat; fi`
+	return `if hermes --help 2>&1 | grep -q -- --tui; then hermes --tui; else hermes chat; fi`
 }
 
 // liveReload is hermes-tmux's _hw_nvim_live_cmd Lua: reload buffers changed on disk every 350ms, even unfocused.

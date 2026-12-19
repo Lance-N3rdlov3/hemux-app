@@ -139,3 +139,10 @@ func TestOpenSameBasenameGetsOwnSession(t *testing.T) {
 		t.Fatalf("b's edit pane in %q", p)
 	}
 }
+
+func TestKillRejectsFlagsAfterName(t *testing.T) {
+	var out, errb bytes.Buffer
+	if code := Execute([]string{"kill", "some-session", "--prune"}, &out, &errb); code != 2 {
+		t.Fatalf("exit %d, want 2 (usage error), stderr %q", code, errb.String())
+	}
+}

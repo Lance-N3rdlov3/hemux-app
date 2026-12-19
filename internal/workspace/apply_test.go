@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Lance-N3rdlov3/hemux-app/internal/detect"
 	"github.com/Lance-N3rdlov3/hemux-app/internal/mux"
@@ -44,5 +45,19 @@ func TestApplyIdempotent(t *testing.T) {
 	sessions, _ := m.Run("list-sessions", "-F", "#{session_name}")
 	if strings.Count(sessions, "\n") != 0 {
 		t.Fatalf("sessions: %s", sessions)
+	}
+}
+
+// A tool that exits must leave its pane (and window) in place, not silently shrink the cockpit.
+func TestApplyKeepsExitedPanes(t *testing.T) {
+	m := testServer(t)
+	l := Plan(t.TempDir(), detect.Tools{Diff: "git", Notes: "true"}, Options{AgentCmd: "true"})
+	if err := Apply(m, l); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	out, err := m.Run("list-windows", "-t", "="+l.Session, "-F", "#{window_name}")
+	if err != nil || strings.Fields(out)[0] != "agent" || len(strings.Fields(out)) != 5 {
+		t.Fatalf("windows after tools exited: %q %v", out, err)
 	}
 }
