@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"os"
@@ -63,8 +65,16 @@ func runOpen(c Context) int {
 	if !fi.IsDir() {
 		dir = filepath.Dir(target)
 	}
-	name := firstNonEmpty(*session, workspace.SessionName(dir))
 	m := tmux()
+	name := *session
+	if name == "" {
+		name = workspace.SessionName(dir)
+		// Same folder name, different project: give this one its own session instead of attaching to the other.
+		if owner, _ := m.Run("show-options", "-v", "-t", "="+name+":", "@hemux_dir"); m.HasSession(name) && owner != dir {
+			sum := sha256.Sum256([]byte(dir))
+			name += "-" + hex.EncodeToString(sum[:])[:6]
+		}
+	}
 
 	if !m.HasSession(name) {
 		if p, err := shellcompat.Default(); err == nil {
@@ -113,6 +123,9 @@ func runOpen(c Context) int {
 		l.Session = name
 		if err := workspace.Apply(m, l); err != nil {
 			return fail(c, "open", err)
+		}
+		if err := m.SetOption("="+name+":", "@hemux_dir", dir); err != nil {
+			fmt.Fprintln(c.Stderr, "hemux open: warning:", err)
 		}
 		if repo != "" {
 			// Remembered on the session so `hemux kill --prune` can find the worktree. Options need the "=name:" form.

@@ -97,8 +97,10 @@ func withArg(bin, what, hint, arg string) string {
 	return bin + " " + Quote(arg)
 }
 
-func Files(bin, dir string) string { return withArg(bin, "file browser", "Install yazi, superfile or ranger.", dir) }
-func Monitor(bin string) string    { return withArg(bin, "system monitor", "Install btop.", "") }
+func Files(bin, dir string) string {
+	return withArg(bin, "file browser", "Install yazi, superfile or ranger.", dir)
+}
+func Monitor(bin string) string { return withArg(bin, "system monitor", "Install btop.", "") }
 func Notes(bin, vault string) string {
 	return withArg(bin, "notes app", "Install emeraldian (https://emeraldian-tui.github.io) or set $EDITOR.", vault)
 }

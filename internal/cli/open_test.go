@@ -122,3 +122,20 @@ func TestOpenGitRepoUsesAgentBranch(t *testing.T) {
 		t.Fatalf("worktree not pruned:\n%s", wt)
 	}
 }
+
+func TestOpenSameBasenameGetsOwnSession(t *testing.T) {
+	home := isolate(t)
+	a, b := filepath.Join(home, "a", "sub"), filepath.Join(home, "b", "sub")
+	os.MkdirAll(a, 0o755)
+	os.MkdirAll(b, 0o755)
+	na, nb := run(t, "open", a), run(t, "open", b)
+	if na == nb {
+		t.Fatalf("both projects share session %q", na)
+	}
+	if again := run(t, "open", b); again != nb {
+		t.Fatalf("re-open of b gave %q, want %q", again, nb)
+	}
+	if p := panePaths(t, "="+nb+":edit")[0]; p != b {
+		t.Fatalf("b's edit pane in %q", p)
+	}
+}
