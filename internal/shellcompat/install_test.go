@@ -122,3 +122,27 @@ func TestUninstallRemovesBlocks(t *testing.T) {
 		}
 	}
 }
+
+// Oh My Zsh / plugin-manager installs don't name the plugin file in .zshrc, and OMZ doesn't export ZSH_CUSTOM.
+func TestPresentDetectsOtherInstalls(t *testing.T) {
+	p := tempPaths(t)
+	if Present(p) {
+		t.Fatal("fresh home reported as installed")
+	}
+	os.WriteFile(p.RCFile, []byte("plugins=(git hermes-tmux)\nsource $ZSH/oh-my-zsh.sh\n"), 0o644)
+	if !Present(p) {
+		t.Fatal("plugins=(hermes-tmux) not detected")
+	}
+	if err := Install(p); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, p.RCFile, LoaderBegin); n != 0 {
+		t.Fatal("added a second loader for an oh-my-zsh user")
+	}
+
+	q := tempPaths(t)
+	os.MkdirAll(q.OMZPlugin, 0o755)
+	if !Present(q) {
+		t.Fatal("oh-my-zsh custom plugin dir not detected")
+	}
+}

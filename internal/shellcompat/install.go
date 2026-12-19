@@ -22,7 +22,8 @@ _hermes_plugin="${ZSH_CUSTOM:-${ZDOTDIR:-${XDG_CONFIG_HOME:-$HOME/.config}/zsh}}
 unset _hermes_plugin
 ` + LoaderEnd + "\n"
 
-type Paths struct{ ZshBase, PluginFile, ManFile, RCFile string }
+// OMZPlugin is where Oh My Zsh users put it; OMZ doesn't export ZSH_CUSTOM, so hemux can't see their setting.
+type Paths struct{ ZshBase, PluginFile, ManFile, RCFile, OMZPlugin string }
 
 func or(v, def string) string {
 	if v != "" {
@@ -39,6 +40,7 @@ func Resolve(env func(string) string, home string) Paths {
 		PluginFile: filepath.Join(base, "plugins", "hermes-tmux", "hermes-tmux.plugin.zsh"),
 		ManFile:    filepath.Join(or(env("XDG_DATA_HOME"), filepath.Join(home, ".local", "share")), "man", "man1", "hermes-tmux.1"),
 		RCFile:     filepath.Join(or(env("ZDOTDIR"), home), ".zshrc"),
+		OMZPlugin:  filepath.Join(or(env("ZSH"), filepath.Join(home, ".oh-my-zsh")), "custom", "plugins", "hermes-tmux"),
 	}
 }
 
@@ -80,8 +82,8 @@ func Install(p Paths) error {
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	// Same check as v0.1.0: any existing loader (ours, oh-my-zsh, zinit...) counts.
-	if bytes.Contains(rc, []byte("hermes-tmux.plugin.zsh")) {
+	// Any mention counts: our loader, plugins=(hermes-tmux), zinit/antidote lines...
+	if bytes.Contains(rc, []byte("hermes-tmux")) {
 		return nil
 	}
 	f, err := os.OpenFile(p.RCFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
@@ -91,6 +93,14 @@ func Install(p Paths) error {
 	defer f.Close()
 	_, err = f.WriteString("\n" + loaderBlock)
 	return err
+}
+
+// Present reports whether the plugin is installed or loaded any known way; open's silent install skips if so.
+func Present(p Paths) bool {
+	rc, _ := os.ReadFile(p.RCFile)
+	_, errPlugin := os.Stat(p.PluginFile)
+	_, errOMZ := os.Stat(p.OMZPlugin)
+	return bytes.Contains(rc, []byte("hermes-tmux")) || errPlugin == nil || errOMZ == nil
 }
 
 // Status reports whether the plugin is installed and identical to the embedded copy.

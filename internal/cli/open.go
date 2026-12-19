@@ -78,7 +78,7 @@ func runOpen(c Context) int {
 
 	if !m.HasSession(name) {
 		if p, err := shellcompat.Default(); err == nil {
-			if installed, _ := shellcompat.Status(p); !installed {
+			if !shellcompat.Present(p) {
 				_ = shellcompat.Install(p) // silent: the legacy hw/hssh/... commands are a bonus, never a blocker
 			}
 		}
