@@ -38,6 +38,7 @@ type Options struct {
 	Target    string // what follow-nvim opens; default AgentDir
 	LogFile   string // tailed in the diff pane when it exists
 	Socket    string // follow-nvim's --listen socket
+	UserRepo  string // root of the user's git checkout; "" when dir isn't in a repo
 }
 
 var nameUnsafe = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
@@ -69,7 +70,11 @@ func Plan(dir string, t detect.Tools, o Options) Layout {
 	if t.Nvim != "" {
 		follow, user = panes.FollowNvim(orDefault(o.Target, agentDir), o.Socket), panes.UserNvim(dir)
 	}
-	lazygit := Pane{Dir: dir, Cmd: panes.LazyGit(t.Git, dir), Horizontal: true, Percent: 40}
+	// lazygit exits unless -p is the repo root, and offers git init outside a repo, so no repo means a placeholder.
+	lazygit := Pane{Dir: dir, Cmd: panes.Placeholder("git repo", "lazygit needs one; hemux never creates it."), Horizontal: true, Percent: 40}
+	if o.UserRepo != "" {
+		lazygit.Cmd = panes.LazyGit(t.Git, o.UserRepo)
+	}
 	notesArg := "" // emeraldian with no argument opens the user's last (default) vault
 	if t.Notes != "emeraldian" {
 		notesArg = dir

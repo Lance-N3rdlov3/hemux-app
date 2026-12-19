@@ -26,7 +26,7 @@ func TestSessionName(t *testing.T) {
 }
 
 func TestPlanWindows(t *testing.T) {
-	l := Plan("/p", allTools, Options{AgentCmd: "hermes --tui"})
+	l := Plan("/p", allTools, Options{AgentCmd: "hermes --tui", UserRepo: "/p"})
 	if got := strings.Join(names(l), ","); got != "agent,edit,ops,files,notes" {
 		t.Fatalf("windows %s", got)
 	}
@@ -63,7 +63,7 @@ func TestPlanAgentDirIsolation(t *testing.T) {
 }
 
 func TestPlanLazygitInFiles(t *testing.T) {
-	l := Plan("/p", allTools, Options{AgentCmd: "x", LazygitIn: "files"})
+	l := Plan("/p", allTools, Options{AgentCmd: "x", LazygitIn: "files", UserRepo: "/p"})
 	if len(l.Windows[1].Panes) != 1 || len(l.Windows[3].Panes) != 2 || !strings.HasPrefix(l.Windows[3].Panes[1].Cmd, "lazygit") {
 		t.Fatalf("edit %+v files %+v", l.Windows[1].Panes, l.Windows[3].Panes)
 	}
@@ -82,5 +82,17 @@ func TestPlanMissingTools(t *testing.T) {
 	// agent, follow nvim, user nvim, lazygit, btop, remote form, files, notes
 	if placeholders != 8 {
 		t.Fatalf("%d placeholder panes", placeholders)
+	}
+}
+
+// lazygit -p must get the user's repo root (it exits on a subdir), and a placeholder outside git.
+func TestPlanLazygitNeedsRepo(t *testing.T) {
+	l := Plan("/repo/sub", allTools, Options{AgentCmd: "x", UserRepo: "/repo"})
+	if got := l.Windows[1].Panes[1].Cmd; got != "lazygit -p '/repo'" {
+		t.Fatalf("lazygit cmd %q", got)
+	}
+	l = Plan("/notgit", allTools, Options{AgentCmd: "x"})
+	if got := l.Windows[1].Panes[1].Cmd; !strings.Contains(got, "[hemux] no ") {
+		t.Fatalf("lazygit outside git: %q", got)
 	}
 }

@@ -98,6 +98,7 @@ func runOpen(c Context) int {
 				return fail(c, "open", fmt.Errorf("could not give the agent its own branch: %w", err))
 			}
 			repo = root
+			o.UserRepo = root
 			rel, err := filepath.Rel(root, dir)
 			if err != nil || strings.HasPrefix(rel, "..") {
 				return fail(c, "open", fmt.Errorf("%s is not inside repo %s", dir, root))
