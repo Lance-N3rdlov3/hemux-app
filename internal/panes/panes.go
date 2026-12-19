@@ -21,10 +21,8 @@ func AgentCmd(getenv func(string) string) string {
 	if _, err := exec.LookPath("hermes"); err != nil {
 		return ""
 	}
-	if out, _ := exec.Command("hermes", "--help").CombinedOutput(); strings.Contains(string(out), "--tui") {
-		return "hermes --tui"
-	}
-	return "hermes chat"
+	// The --tui check runs in the pane: `hermes --help` takes ~1s and would stall open.
+	return `if hermes --help 2>&1 | grep -q -- --tui; then exec hermes --tui; else exec hermes chat; fi`
 }
 
 // liveReload is hermes-tmux's _hw_nvim_live_cmd Lua: reload buffers changed on disk every 350ms, even unfocused.

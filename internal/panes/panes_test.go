@@ -77,3 +77,20 @@ func TestAgentCmdPrecedence(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+// open must not wait ~1s for `hermes --help`; the --tui probe runs inside the agent pane instead.
+func TestAgentCmdDoesNotProbeHermes(t *testing.T) {
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "probed")
+	script := "#!/bin/sh\ntouch " + Quote(marker) + "\nif [ \"$1\" = --help ]; then echo '  --tui  run the tui'; else echo \"ran $*\"; fi\n"
+	os.WriteFile(filepath.Join(bin, "hermes"), []byte(script), 0o755)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	cmd := AgentCmd(func(string) string { return "" })
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("AgentCmd ran hermes during open")
+	}
+	out, err := exec.Command("sh", "-c", cmd).Output()
+	if err != nil || strings.TrimSpace(string(out)) != "ran --tui" {
+		t.Fatalf("pane command %q gave %q (%v)", cmd, out, err)
+	}
+}
