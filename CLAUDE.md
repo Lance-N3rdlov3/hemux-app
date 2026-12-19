@@ -23,5 +23,8 @@ go run ./cmd/hemux open <dir>          # try it
 - Tests that start tmux use a private `-L` socket with `base-index 1` and `pane-base-index 1`, and never touch the user's server.
 - In a git repo, agents edit only in their own worktree (`gitws`); the user's checkout and branch are never changed. Never `git init` a user's directory.
 - Optional tools never cause a fatal error. A missing tool gets a placeholder pane.
+- `workspace.Apply` appends `; exec "${SHELL:-sh}"` to every pane command, so a tool that quits leaves a shell. Without it, a pane that exits early makes the whole layout fail.
+- `tmux kill-server` leaves nvim's `--embed` server running on the follow socket. `hemux open` reclaims the socket (`reclaimSocket`); `hemux kill` (kill-session) has no such problem. In tests, kill sessions, not only the server, or orphan nvims accumulate.
+- Session tmux options (`@hemux_dir`, `@hemux_repo`, `@hemux_worktree`) need the `=name:` target form; `=name` fails for set-option/show-options.
 - No code copied from Crush (FSL-1.1-MIT).
 - Roadmap and phase plans: `docs/superpowers/plans/`.
