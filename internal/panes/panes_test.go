@@ -1,0 +1,79 @@
+package panes
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestQuote(t *testing.T) {
+	for _, s := range []string{`a b'c$d`, "", `"; rm -rf ~ #`, "x\ny"} {
+		out, err := exec.Command("sh", "-c", "printf %s "+Quote(s)).Output()
+		if err != nil || string(out) != s {
+			t.Errorf("Quote(%q) round-tripped to %q (%v)", s, out, err)
+		}
+	}
+}
+
+func TestDiffNoGitInit(t *testing.T) {
+	for _, tool := range []string{"hunk", "delta", "git", "tail"} {
+		if c := Diff(tool, "/tmp/x", ""); strings.Contains(c, "git init") {
+			t.Errorf("%s watcher runs git init: %s", tool, c)
+		}
+	}
+}
+
+func TestDiffLogFile(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "my log")
+	os.WriteFile(f, nil, 0o644)
+	if got, want := Diff("hunk", "/tmp", f), "tail -F "+Quote(f); got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+}
+
+// The git watcher in a non-repo dir must say so and show new files instead of failing.
+func TestDiffNotARepo(t *testing.T) {
+	dir := t.TempDir()
+	cmd := exec.Command("sh", "-c", Diff("git", dir, ""))
+	cmd.Env = append(os.Environ(), "HEMUX_WATCH_ONCE=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "not a git repo") {
+		t.Fatalf("err %v, output:\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+		t.Fatal("watcher created a git repo")
+	}
+}
+
+func TestFollowNvimListen(t *testing.T) {
+	c := FollowNvim("/tmp/a b", "/run/hemux/s.sock")
+	for _, want := range []string{"--listen", Quote("/run/hemux/s.sock"), "checktime", Quote("/tmp/a b")} {
+		if !strings.Contains(c, want) {
+			t.Errorf("missing %q in %s", want, c)
+		}
+	}
+	if strings.Contains(UserNvim("/tmp"), "--listen") {
+		t.Error("user nvim must not share the follow socket")
+	}
+}
+
+func TestPlaceholder(t *testing.T) {
+	c := Placeholder("file browser", "install yazi")
+	out, _ := exec.Command("sh", "-c", strings.Replace(c, `exec "${SHELL:-sh}"`, "true", 1)).Output()
+	if !strings.Contains(string(out), "install yazi") || !strings.Contains(string(out), "file browser") {
+		t.Fatalf("placeholder output %q", out)
+	}
+}
+
+func TestAgentCmdPrecedence(t *testing.T) {
+	env := map[string]string{"HEMUX_AGENT_CMD": "claude", "HERMES_CMD": "hermes --tui --continue"}
+	if got := AgentCmd(func(k string) string { return env[k] }); got != "claude" {
+		t.Fatalf("got %q", got)
+	}
+	delete(env, "HEMUX_AGENT_CMD")
+	if got := AgentCmd(func(k string) string { return env[k] }); got != "hermes --tui --continue" {
+		t.Fatalf("got %q", got)
+	}
+}
