@@ -13,7 +13,8 @@ func Apply(m mux.Multiplexer, l Layout) error {
 		for j, p := range w.Panes {
 			if p.Cmd != "" {
 				// When a tool quits (or fails to start) the pane drops to a shell instead of vanishing.
-				p.Cmd += `; exec "${SHELL:-sh}"`
+				// The trap keeps this sh alive through a Ctrl-C meant for the tool; the tool still gets the default.
+				p.Cmd = "trap : INT; " + p.Cmd + `; exec "${SHELL:-sh}"`
 			}
 			var id string
 			var err error
@@ -34,6 +35,7 @@ func Apply(m mux.Multiplexer, l Layout) error {
 		if i == 0 {
 			first = ids[0]
 			if err := m.RenameWindow(first, w.Name); err != nil {
+				m.Kill(l.Session)
 				return err
 			}
 			// Best effort, like hermes-tmux: a user's tmux.conf may forbid these.

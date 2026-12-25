@@ -16,7 +16,7 @@ import (
 func git(dir string, args ...string) (string, error) {
 	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return strings.TrimSpace(string(out)), nil
 }
@@ -44,6 +44,7 @@ func WorktreePath(dataHome, repoRoot, branch string) string {
 // Ensure returns path as a worktree on branch, creating the branch from HEAD if needed. Idempotent.
 func Ensure(repoRoot, branch, path string) (string, error) {
 	if cur, err := git(path, "branch", "--show-current"); err == nil && cur == branch {
+		catchUp(repoRoot, path)
 		return path, nil
 	}
 	// Forget worktrees whose directories were deleted, so their branch can be checked out again.
@@ -63,7 +64,16 @@ func Ensure(repoRoot, branch, path string) (string, error) {
 	if _, err := git(repoRoot, args...); err != nil {
 		return "", err
 	}
+	catchUp(repoRoot, path)
 	return path, nil
+}
+
+// catchUp fast-forwards a reused agent branch to the user's HEAD, so a new session doesn't start on old code.
+// Best effort: --ff-only refuses if the agent has commits of its own or uncommitted edits in the way.
+func catchUp(repoRoot, path string) {
+	if head, err := git(repoRoot, "rev-parse", "HEAD"); err == nil {
+		_, _ = git(path, "merge", "--ff-only", "-q", head)
+	}
 }
 
 // Remove deletes the worktree but keeps its branch. It refuses if the worktree has uncommitted work.

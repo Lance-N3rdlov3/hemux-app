@@ -38,6 +38,7 @@ type Options struct {
 	Target    string // what follow-nvim opens; default AgentDir
 	LogFile   string // tailed in the diff pane when it exists
 	Socket    string // follow-nvim's --listen socket
+	RemoteCmd string // the ops window's remote launcher; "" shows a placeholder
 	UserRepo  string // root of the user's git checkout; "" when dir isn't in a repo
 }
 
@@ -80,6 +81,11 @@ func Plan(dir string, t detect.Tools, o Options) Layout {
 		notesArg = dir
 	}
 
+	remote := o.RemoteCmd
+	if remote == "" {
+		remote = panes.Placeholder("remote launcher", "Run `hemux remote` or `hssh <host> [dir]`.")
+	}
+
 	edit := Window{Name: "edit", Panes: []Pane{{Dir: dir, Cmd: user}}}
 	files := Window{Name: "files", Panes: []Pane{{Dir: dir, Cmd: panes.Files(t.Files, dir)}}}
 	if o.LazygitIn == "files" {
@@ -99,8 +105,7 @@ func Plan(dir string, t detect.Tools, o Options) Layout {
 			edit,
 			{Name: "ops", Panes: []Pane{
 				{Dir: dir, Cmd: panes.Monitor(t.Monitor)},
-				// shortcut: placeholder until Phase 6 builds the `hemux remote` huh form.
-				{Dir: dir, Cmd: panes.Placeholder("remote form", "Coming with `hemux remote`; use `hssh <host> [dir]` for now."), Horizontal: true, Percent: 50},
+				{Dir: dir, Cmd: remote, Horizontal: true, Percent: 50},
 			}},
 			files,
 			{Name: "notes", Panes: []Pane{{Dir: dir, Cmd: panes.Notes(t.Notes, notesArg)}}},

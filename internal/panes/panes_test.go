@@ -130,3 +130,67 @@ func TestDiffRepaintsOnlyOnChange(t *testing.T) {
 		t.Errorf("change not shown within 0.8s:\n%s", s)
 	}
 }
+
+func TestFollowLuaFitsOneLine(t *testing.T) {
+	if strings.Contains(follow, "--") && regexp.MustCompile(`(?m)(^|\s)--(\s|$)`).MatchString(follow) {
+		t.Fatal("follow.lua is joined into one line; a -- comment would swallow the rest")
+	}
+}
+
+// Follow nvim opens the file the agent just changed, at the changed line.
+func TestFollowNvimOpensChangedFile(t *testing.T) {
+	for _, b := range []string{"nvim", "git"} {
+		if _, err := exec.LookPath(b); err != nil {
+			t.Skip(b + " not installed")
+		}
+	}
+	for _, inGit := range []bool{true, false} {
+		dir := filepath.Join(t.TempDir(), "my 'proj'")
+		os.Mkdir(dir, 0o755)
+		os.WriteFile(filepath.Join(dir, "a b.txt"), []byte("1\n2\n3\n4\n"), 0o644)
+		if inGit {
+			for _, args := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "i"}} {
+				if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %s", args, out)
+				}
+			}
+		}
+		sockDir, _ := os.MkdirTemp("", "hx") // t.TempDir can be too long for a unix socket
+		t.Cleanup(func() { os.RemoveAll(sockDir) })
+		sock := filepath.Join(sockDir, "s")
+		cmd := exec.Command("sh", "-c", "exec "+strings.Replace(FollowNvim(dir, sock), "nvim ", "nvim --headless --clean ", 1))
+		cmd.Dir = dir
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+		at := func() string {
+			out, _ := exec.Command("nvim", "--server", sock, "--remote-expr", `expand("%:t").":".line(".")`).Output()
+			return strings.TrimSpace(string(out))
+		}
+		wait := func(want string) {
+			t.Helper()
+			var got string
+			for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+				if got = at(); got == want {
+					return
+				}
+			}
+			t.Fatalf("git=%v: follow nvim at %q, want %q", inGit, got, want)
+		}
+		for deadline := time.Now().Add(5 * time.Second); at() == "" && time.Now().Before(deadline); {
+			time.Sleep(50 * time.Millisecond)
+		}
+		time.Sleep(700 * time.Millisecond) // let it take its baseline
+		line := "3"
+		if !inGit {
+			line = "1" // no earlier version to compare with
+		}
+		os.WriteFile(filepath.Join(dir, "a b.txt"), []byte("1\n2\nX\n4\n"), 0o644)
+		wait("a b.txt:" + line)
+		os.WriteFile(filepath.Join(dir, "new.txt"), []byte("n\n"), 0o644)
+		wait("new.txt:1")
+		os.WriteFile(filepath.Join(dir, "a b.txt"), []byte("1\n2\nX\nY\n"), 0o644)
+		wait("a b.txt:4")
+	}
+}

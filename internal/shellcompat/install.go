@@ -24,7 +24,8 @@ unset _hermes_plugin
 ` + LoaderEnd + "\n"
 
 // OMZPlugin is where Oh My Zsh users put it; OMZ doesn't export ZSH_CUSTOM, so hemux can't see their setting.
-type Paths struct{ ZshBase, PluginFile, ManFile, RCFile, OMZPlugin string }
+// OptOut is left by Uninstall, so open's silent install doesn't bring back what the user removed.
+type Paths struct{ ZshBase, PluginFile, ManFile, RCFile, OMZPlugin, OptOut string }
 
 func or(v, def string) string {
 	if v != "" {
@@ -42,6 +43,7 @@ func Resolve(env func(string) string, home string) Paths {
 		ManFile:    filepath.Join(or(env("XDG_DATA_HOME"), filepath.Join(home, ".local", "share")), "man", "man1", "hermes-tmux.1"),
 		RCFile:     filepath.Join(or(env("ZDOTDIR"), home), ".zshrc"),
 		OMZPlugin:  filepath.Join(or(env("ZSH"), filepath.Join(home, ".oh-my-zsh")), "custom", "plugins", "hermes-tmux"),
+		OptOut:     filepath.Join(or(env("XDG_STATE_HOME"), filepath.Join(home, ".local", "state")), "hemux", "no-shell-plugin"),
 	}
 }
 
@@ -70,6 +72,9 @@ func write(path string, b []byte) error {
 // Install writes the plugin, its manpage and the ~/.zshrc loader block. Idempotent.
 // A plugin dir that is a symlink (the README's live-dev install) is left untouched.
 func Install(p Paths) error {
+	if err := os.Remove(p.OptOut); err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	if !pluginDirIsSymlink(p) {
 		dir := filepath.Dir(p.PluginFile)
 		if err := write(p.PluginFile, legacy.Plugin()); err != nil {
@@ -108,6 +113,9 @@ func Present(p Paths) bool {
 	return bytes.Contains(rc, []byte("hermes-tmux")) || errPlugin == nil || errOMZ == nil
 }
 
+// OptedOut reports whether the user ran `hemux shell uninstall` since the last install.
+func OptedOut(p Paths) bool { _, err := os.Stat(p.OptOut); return err == nil }
+
 // Status reports whether the plugin is installed and identical to the embedded copy.
 func Status(p Paths) (installed, upToDate bool) {
 	b, err := os.ReadFile(p.PluginFile)
@@ -116,6 +124,9 @@ func Status(p Paths) (installed, upToDate bool) {
 
 // Uninstall removes the plugin (only the link, if the dir is a symlink), the manpage and hemux's rc blocks.
 func Uninstall(p Paths) error {
+	if err := write(p.OptOut, []byte("hemux shell uninstall was run; hemux shell install undoes this\n")); err != nil {
+		return err
+	}
 	if err := os.RemoveAll(filepath.Dir(p.PluginFile)); err != nil {
 		return err
 	}
