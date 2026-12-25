@@ -6,9 +6,15 @@ import (
 	"github.com/Lance-N3rdlov3/hemux-app/internal/shellcompat"
 )
 
-func init() { Register("shell", runShell) }
+func init() {
+	Register("shell", "<install|uninstall|status>  manage the hw/hssh/hd/hk/hsync zsh commands", runShell)
+}
 
 func runShell(c Context) int {
+	if len(c.Args) == 1 && isHelp(c.Args[0]) {
+		fmt.Fprintln(c.Stdout, "usage: hemux shell <install|uninstall|status>")
+		return 0
+	}
 	p, err := shellcompat.Default()
 	if err != nil {
 		fmt.Fprintln(c.Stderr, "hemux shell:", err)

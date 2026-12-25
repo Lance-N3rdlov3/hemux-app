@@ -21,10 +21,7 @@ import (
 )
 
 func init() {
-	Register("open", runOpen)
-	Register("attach", sessionCmd("attach", (*mux.Tmux).Attach))
-	Register("detach", sessionCmd("detach", (*mux.Tmux).Detach))
-	Register("kill", runKill)
+	Register("open", "[--session name] [dir|file]  build the cockpit for a project, or attach to it", runOpen)
 }
 
 // tmux returns the user's tmux server, or the private one named by $HEMUX_TMUX_SOCKET (used by tests).
@@ -46,11 +43,9 @@ func fail(c Context, cmd string, err error) int {
 
 func runOpen(c Context) int {
 	fs := flag.NewFlagSet("open", flag.ContinueOnError)
-	fs.SetOutput(c.Stderr)
 	session := fs.String("session", "", "session name (default hemux-<dir>)")
-	fs.Usage = func() { fmt.Fprintln(c.Stderr, "usage: hemux open [--session name] [dir|file]") }
-	if fs.Parse(c.Args) != nil {
-		return 2
+	if code, done := parse(c, fs, "hemux open [--session name] [dir|file]", 1); done {
+		return code
 	}
 	target, err := filepath.Abs(firstNonEmpty(fs.Arg(0), "."))
 	if err == nil {
@@ -69,11 +64,11 @@ func runOpen(c Context) int {
 		dir = filepath.Dir(target)
 	}
 	m := tmux()
-	name := *session
+	name := cleanSession(*session)
 	if name == "" {
 		name = workspace.SessionName(dir)
 		// Same folder name, different project: give this one its own session instead of attaching to the other.
-		if owner, _ := m.Run("show-options", "-v", "-t", "="+name+":", "@hemux_dir"); m.HasSession(name) && owner != dir {
+		if m.HasSession(name) && getMeta(m, name, "@hemux_dir") != dir {
 			sum := sha256.Sum256([]byte(dir))
 			name += "-" + hex.EncodeToString(sum[:])[:6]
 		}
@@ -81,7 +76,7 @@ func runOpen(c Context) int {
 
 	if !m.HasSession(name) {
 		if p, err := shellcompat.Default(); err == nil {
-			if !shellcompat.Present(p) {
+			if !shellcompat.Present(p) && !shellcompat.OptedOut(p) {
 				_ = shellcompat.Install(p) // silent: the legacy hw/hssh/... commands are a bonus, never a blocker
 			}
 		}
@@ -90,6 +85,9 @@ func runOpen(c Context) int {
 			LazygitIn: os.Getenv("HEMUX_LAZYGIT_IN"),
 			AgentCmd:  panes.AgentCmd(os.Getenv),
 			LogFile:   firstEnv("HEMUX_LOG_FILE", "HERMES_LOG_FILE"),
+		}
+		if exe, err := self(); err == nil {
+			o.RemoteCmd = panes.Quote(exe) + " remote"
 		}
 		var repo, worktree string
 		// In a git repo the agent works on its own branch in its own worktree, never in the user's checkout.
@@ -116,12 +114,9 @@ func runOpen(c Context) int {
 				o.Target = o.AgentDir
 			}
 		}
-		run := firstNonEmpty(os.Getenv("XDG_RUNTIME_DIR"), os.TempDir())
-		sockDir := filepath.Join(run, "hemux")
-		if err := os.MkdirAll(sockDir, 0o700); err != nil {
+		if o.Socket, err = followSocket(name); err != nil {
 			return fail(c, "open", err)
 		}
-		o.Socket = filepath.Join(sockDir, name+".nvim.sock")
 		reclaimSocket(o.Socket)
 
 		l := workspace.Plan(dir, detect.FromEnv(), o)
@@ -129,13 +124,13 @@ func runOpen(c Context) int {
 		if err := workspace.Apply(m, l); err != nil {
 			return fail(c, "open", err)
 		}
-		if err := m.SetOption("="+name+":", "@hemux_dir", dir); err != nil {
+		if err := setMeta(m, name, "@hemux_dir", dir); err != nil {
 			fmt.Fprintln(c.Stderr, "hemux open: warning:", err)
 		}
 		if repo != "" {
-			// Remembered on the session so `hemux kill --prune` can find the worktree. Options need the "=name:" form.
+			// Remembered on the session so `hemux kill --prune` can find the worktree.
 			for k, v := range map[string]string{"@hemux_repo": repo, "@hemux_worktree": worktree} {
-				if err := m.SetOption("="+name+":", k, v); err != nil {
+				if err := setMeta(m, name, k, v); err != nil {
 					fmt.Fprintln(c.Stderr, "hemux open: warning:", err)
 				}
 			}
@@ -158,46 +153,29 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
-func sessionArg(args []string) string {
-	if len(args) > 0 {
-		return args[0]
-	}
-	wd, _ := os.Getwd()
-	return workspace.SessionName(wd)
-}
+// self is the hemux binary the ops window runs `hemux remote` with; tests replace it.
+var self = os.Executable
 
-func sessionCmd(name string, f func(*mux.Tmux, string) error) func(Context) int {
-	return func(c Context) int {
-		if err := f(tmux(), sessionArg(c.Args)); err != nil {
-			return fail(c, name, err)
-		}
-		return 0
+// followSocket returns a path in a private directory for follow-nvim to listen on.
+func followSocket(session string) (string, error) {
+	dir := filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "hemux")
+	if os.Getenv("XDG_RUNTIME_DIR") == "" {
+		// The shared temp dir needs a name per user, or the second user can't create it.
+		dir = filepath.Join(os.TempDir(), fmt.Sprintf("hemux-%d", os.Getuid()))
 	}
-}
-
-func runKill(c Context) int {
-	fs := flag.NewFlagSet("kill", flag.ContinueOnError)
-	fs.SetOutput(c.Stderr)
-	prune := fs.Bool("prune", false, "also remove the agent's worktree (its branch is kept)")
-	if fs.Parse(c.Args) != nil {
-		return 2
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
 	}
-	if fs.NArg() > 1 { // flags after the name would be silently ignored
-		fmt.Fprintln(c.Stderr, "usage: hemux kill [--prune] [session]")
-		return 2
+	// Anyone who can write here could drive the user's nvim. Chmod fails if somebody else made the directory.
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return "", err
 	}
-	m, name := tmux(), sessionArg(fs.Args())
-	repo, _ := m.Run("show-options", "-v", "-t", "="+name+":", "@hemux_repo")
-	worktree, _ := m.Run("show-options", "-v", "-t", "="+name+":", "@hemux_worktree")
-	if err := m.Kill(name); err != nil {
-		return fail(c, "kill", err)
+	sock := filepath.Join(dir, session+".nvim.sock")
+	if len(sock) > 100 { // unix socket paths stop at 104 bytes on macOS and 108 on Linux
+		sum := sha256.Sum256([]byte(session))
+		sock = filepath.Join(dir, hex.EncodeToString(sum[:])[:12]+".nvim.sock")
 	}
-	if *prune && worktree != "" {
-		if err := gitws.Remove(repo, worktree); err != nil {
-			return fail(c, "kill", fmt.Errorf("session killed, worktree kept: %w", err))
-		}
-	}
-	return 0
+	return sock, nil
 }
 
 // reclaimSocket frees a follow-nvim socket when its session is gone. `tmux kill-server` (or a crash) leaves
@@ -206,7 +184,7 @@ func reclaimSocket(sock string) {
 	if c, err := net.Dial("unix", sock); err == nil {
 		c.Close()
 		_ = exec.Command("nvim", "--server", sock, "--remote-send", `<C-\><C-N>:qa!<CR>`).Run()
-		for i := 0; i < 50; i++ { // up to 1s for it to exit
+		for range 50 { // up to 1s for it to exit
 			if c, err := net.Dial("unix", sock); err != nil {
 				break
 			} else {

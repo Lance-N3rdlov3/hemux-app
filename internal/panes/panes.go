@@ -2,6 +2,7 @@
 package panes
 
 import (
+	_ "embed"
 	"os"
 	"os/exec"
 	"strings"
@@ -32,15 +33,27 @@ func nvim(extra, target string) string {
 	return "nvim " + extra + "--cmd 'set autoread updatetime=300' -c " + Quote(liveReload) + " " + Quote(target)
 }
 
-// FollowNvim shows what the agent edits; hemux drives it over the --listen socket.
-func FollowNvim(target, socket string) string { return nvim("--listen "+Quote(socket)+" ", target) }
+// follow makes nvim open whichever file under the pane's directory changed last, at the first line that changed.
+// It polls git (or find, outside a repo) from a job, so nvim never blocks on it.
+//
+//go:embed follow.lua
+var follow string
+
+// FollowNvim shows what the agent edits. noswapfile: it only views, and must not raise swap warnings in the user's nvim.
+func FollowNvim(target, socket string) string {
+	// -c takes one line, so follow.lua must not use "--" comments.
+	lua := "lua " + strings.ReplaceAll(strings.TrimSpace(follow), "\n", " ")
+	return nvim("--listen "+Quote(socket)+" --cmd 'set noswapfile' --cmd 'let g:hemux_dir=getcwd()' -c "+Quote(lua)+" ", target)
+}
 
 // UserNvim is the user's own editor. Same live reload; nvim itself warns (W12) if a modified buffer changed on disk.
 func UserNvim(dir string) string { return nvim("", dir) }
 
 // watchScript shows working-tree changes, redrawing only when they change (no flicker, little CPU).
 // Outside a git repo it lists files changed since start. It never runs git init.
+// GIT_OPTIONAL_LOCKS=0: polling must never hold index.lock while the agent runs git add or commit.
 const watchScript = `cd "$1" || exit 1
+export GIT_OPTIONAL_LOCKS=0
 stamp=$(mktemp); trap 'rm -f "$stamp"' EXIT; trap 'exit 0' INT TERM HUP
 last=
 while :; do
@@ -57,8 +70,8 @@ while :; do
   sleep 0.5
 done`
 
-const gitView = `if [ -n "$(git status --porcelain)" ]; then
-      git status -s; echo ---
+const gitView = `st=$(git status -s); if [ -n "$st" ]; then
+      printf '%s\n' "$st"; echo ---
       { git -c color.ui=always diff HEAD 2>/dev/null || git -c color.ui=always diff
         git ls-files --others --exclude-standard | while IFS= read -r u; do git -c color.ui=always diff --no-index /dev/null "$u"; done; } PAGER
     else

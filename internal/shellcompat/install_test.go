@@ -50,7 +50,7 @@ func count(t *testing.T, file, s string) int {
 
 func TestInstallIdempotent(t *testing.T) {
 	p := tempPaths(t)
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		if err := Install(p); err != nil {
 			t.Fatal(err)
 		}
@@ -170,5 +170,18 @@ func TestInstallSkipsSymlinkedPluginFile(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(dev); string(b) != "# dev\n" {
 		t.Fatal("install wrote through a symlinked plugin file")
+	}
+}
+
+func TestUninstallOptsOutUntilInstall(t *testing.T) {
+	p := tempPaths(t)
+	if OptedOut(p) {
+		t.Fatal("fresh home opted out")
+	}
+	if err := Uninstall(p); err != nil || !OptedOut(p) {
+		t.Fatalf("not opted out after uninstall: %v", err)
+	}
+	if err := Install(p); err != nil || OptedOut(p) {
+		t.Fatalf("still opted out after install: %v", err)
 	}
 }

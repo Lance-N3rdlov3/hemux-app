@@ -22,6 +22,13 @@ func First(chain []string, lp LookPath) (string, bool) {
 	return "", false
 }
 
+func or(v, def string) string {
+	if v != "" {
+		return v
+	}
+	return def
+}
+
 func pick(chain []string, lp LookPath) string { b, _ := First(chain, lp); return b }
 
 // Resolve detects tools. overrides holds HEMUX_DIFF_TOOL, HERMES_DIFF_TOOL (legacy) and EDITOR.
@@ -44,11 +51,15 @@ func Resolve(lp LookPath, overrides map[string]string) Tools {
 	if ov == "" {
 		ov = overrides["HERMES_DIFF_TOOL"]
 	}
+	if ov == "git-diff" {
+		ov = "git"
+	}
 	switch ov {
-	case "git-diff", "git":
-		t.Diff = "git"
-	case "hunk", "delta", "tail":
+	case "tail":
 		t.Diff = ov
+	case "hunk", "delta", "git":
+		// An override for a tool that isn't installed keeps the detected one.
+		t.Diff = or(pick([]string{ov}, lp), t.Diff)
 	}
 	return t
 }

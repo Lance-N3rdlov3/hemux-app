@@ -56,7 +56,7 @@ func TestEnsureCreatesBranchAndWorktree(t *testing.T) {
 func TestEnsureIdempotent(t *testing.T) {
 	r := repo(t)
 	path := WorktreePath(t.TempDir(), r, "hemux/s/agent")
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if _, err := Ensure(r, "hemux/s/agent", path); err != nil {
 			t.Fatalf("run %d: %v", i, err)
 		}
@@ -110,5 +110,36 @@ func TestNoCommitsYet(t *testing.T) {
 	gitT(t, d, "init", "-q")
 	if _, err := Ensure(d, "hemux/s/agent", WorktreePath(t.TempDir(), d, "hemux/s/agent")); err == nil {
 		t.Fatal("expected an error for a repo with no commits")
+	}
+}
+
+// A reused agent branch follows the user's HEAD, unless the agent has commits of its own.
+func TestEnsureCatchesUp(t *testing.T) {
+	r := repo(t)
+	path := WorktreePath(t.TempDir(), r, "hemux/s/agent")
+	ensure := func() string {
+		t.Helper()
+		if _, err := Ensure(r, "hemux/s/agent", path); err != nil {
+			t.Fatal(err)
+		}
+		return gitT(t, path, "rev-parse", "HEAD")
+	}
+	ensure()
+	gitT(t, r, "commit", "-q", "--allow-empty", "-m", "user 1")
+	if got, want := ensure(), gitT(t, r, "rev-parse", "HEAD"); got != want {
+		t.Fatalf("live worktree at %s, user at %s", got, want)
+	}
+	if err := Remove(r, path); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, r, "commit", "-q", "--allow-empty", "-m", "user 2")
+	if got, want := ensure(), gitT(t, r, "rev-parse", "HEAD"); got != want {
+		t.Fatalf("recreated worktree at %s, user at %s", got, want)
+	}
+	gitT(t, path, "commit", "-q", "--allow-empty", "-m", "agent")
+	mine := gitT(t, path, "rev-parse", "HEAD")
+	gitT(t, r, "commit", "-q", "--allow-empty", "-m", "user 3")
+	if got := ensure(); got != mine {
+		t.Fatal("agent's own commits were moved")
 	}
 }

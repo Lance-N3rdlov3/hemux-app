@@ -1,2 +1,10 @@
 [tools]
+go = "1.27"
 jj = "latest"
+
+[tasks.check]
+description = "Everything CI runs"
+run = ["go vet ./...", "go tool staticcheck ./...", "go test -race ./..."]
+
+[tasks.build]
+run = "go build -trimpath -o hemux ./cmd/hemux"

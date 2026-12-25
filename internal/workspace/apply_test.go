@@ -30,7 +30,7 @@ func TestApplyIdempotent(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "my 'proj'")
 	os.Mkdir(dir, 0o755)
 	l := Plan(dir, detect.Tools{Diff: "git"}, Options{AgentCmd: "sleep 60"})
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if err := Apply(m, l); err != nil {
 			t.Fatalf("apply %d: %v", i, err)
 		}
@@ -59,5 +59,26 @@ func TestApplyKeepsExitedPanes(t *testing.T) {
 	out, err := m.Run("list-windows", "-t", "="+l.Session, "-F", "#{window_name}")
 	if err != nil || strings.Fields(out)[0] != "agent" || len(strings.Fields(out)) != 5 {
 		t.Fatalf("windows after tools exited: %q %v", out, err)
+	}
+}
+
+// Ctrl-C stops the tool, not the pane.
+func TestApplyPaneSurvivesInterrupt(t *testing.T) {
+	m := testServer(t)
+	l := Plan(t.TempDir(), detect.Tools{Diff: "git", Notes: "sleep 60 #"}, Options{AgentCmd: "sleep 60"})
+	if err := Apply(m, l); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	target := "=" + l.Session + ":agent"
+	if _, err := m.Run("send-keys", "-t", target, "C-c"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	m.Run("send-keys", "-t", target, "echo ali''ve", "Enter")
+	time.Sleep(500 * time.Millisecond)
+	out, err := m.Run("capture-pane", "-p", "-t", target)
+	if err != nil || !strings.Contains(out, "alive") {
+		t.Fatalf("no shell after Ctrl-C (%v):\n%s", err, out)
 	}
 }

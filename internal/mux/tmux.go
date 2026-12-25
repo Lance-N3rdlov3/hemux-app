@@ -30,16 +30,20 @@ func (t *Tmux) argv(args []string) []string {
 func (t *Tmux) Run(args ...string) (string, error) {
 	out, err := exec.Command("tmux", t.argv(args)...).CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("tmux %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		// Only the subcommand: pane commands are long scripts that would bury tmux's own message.
+		return "", fmt.Errorf("tmux %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
 	}
 	return strings.TrimSpace(string(out)), nil
 }
 
 // create runs a pane-creating command; cmd "" means the default shell.
+// cmd runs under sh, not the user's default-shell, which may not be POSIX (fish). PATH is passed on because
+// the tmux server keeps the one it was started with, and tools were detected with ours.
 func (t *Tmux) create(args []string, dir, cmd string) (string, error) {
-	args = append(args, "-d", "-P", "-F", "#{pane_id}", "-c", dir)
+	// tmux expands formats in -c, so a "#" in the path must be doubled or the pane silently starts elsewhere.
+	args = append(args, "-d", "-P", "-F", "#{pane_id}", "-e", "PATH="+os.Getenv("PATH"), "-c", strings.ReplaceAll(dir, "#", "##"))
 	if cmd != "" {
-		args = append(args, cmd)
+		args = append(args, "sh", "-c", cmd)
 	}
 	return t.Run(args...)
 }
